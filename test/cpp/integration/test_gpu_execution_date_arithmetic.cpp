@@ -76,6 +76,20 @@ TEST_CASE_METHOD(DateArithmeticFixture,
 }
 
 TEST_CASE_METHOD(DateArithmeticFixture,
+                 "date_diff in days is NULL for infinite dates",
+                 "[integration][gpu_execution][date_arithmetic]")
+{
+  strategy(GENERATE(sirius::test::each_expression_evaluator_strategy()));
+  seed();
+  compare_gpu_vs_cpu(
+    "SELECT id,date_diff('day',a,b),date_diff('day',DATE '1992-01-01',a),"
+    "date_diff('day',b,DATE '2000-01-01'),datediff('day',b,a) FROM dates");
+  compare_gpu_vs_cpu(
+    "SELECT sum(date_diff('day',DATE '1992-01-01',a)),sum(date_diff('day',a,b)),count(*) "
+    "FROM dates");
+}
+
+TEST_CASE_METHOD(DateArithmeticFixture,
                  "DATE difference widens before subtraction",
                  "[integration][gpu_execution][date_arithmetic]")
 {

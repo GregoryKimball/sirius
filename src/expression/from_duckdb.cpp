@@ -46,6 +46,7 @@
 #include <duckdb/common/enums/order_type.hpp>
 #include <duckdb/common/exception.hpp>
 #include <duckdb/common/types.hpp>
+#include <duckdb/common/types/date.hpp>
 #include <duckdb/planner/bound_result_modifier.hpp>
 #include <duckdb/planner/expression.hpp>
 #include <duckdb/planner/expression/bound_aggregate_expression.hpp>
@@ -389,6 +390,61 @@ std::unique_ptr<node> translate_array_extract(duckdb::BoundFunctionExpression co
     function_id::array_extract, std::move(arguments), sirius::from_duckdb(expr.GetReturnType())});
 }
 
+// date_diff('day', start, end) over DATEs is end - start in days, NULL when either date is
+// infinite. It lowers to the checked DATE difference under a finiteness guard; other units and
+// operand types decline.
+std::unique_ptr<node> translate_date_diff(duckdb::BoundFunctionExpression const& expr)
+{
+  auto const& children = expr.GetChildren();
+  if (children.size() != 3 || expr.GetReturnType().id() != duckdb::LogicalTypeId::BIGINT ||
+      children[0]->GetExpressionClass() != duckdb::ExpressionClass::BOUND_CONSTANT) {
+    return nullptr;
+  }
+  auto const& unit = children[0]->Cast<duckdb::BoundConstantExpression>().GetValue();
+  if (unit.IsNull() || unit.type().id() != duckdb::LogicalTypeId::VARCHAR ||
+      duckdb::StringValue::Get(unit) != "day") {
+    return nullptr;
+  }
+  auto date_constant = [](duckdb::date_t day) {
+    return translate_constant(duckdb::BoundConstantExpression(duckdb::Value::DATE(day)));
+  };
+  std::vector<std::unique_ptr<node>> finite;
+  for (std::size_t i = 1; i < 3; ++i) {
+    auto const& operand = *children[i];
+    if (operand.GetReturnType().id() != duckdb::LogicalTypeId::DATE) { return nullptr; }
+    if (operand.GetExpressionClass() == duckdb::ExpressionClass::BOUND_CONSTANT) {
+      auto const& value = operand.Cast<duckdb::BoundConstantExpression>().GetValue();
+      if (value.IsNull() || !value.GetValue<duckdb::date_t>().IsFinite()) { return nullptr; }
+      continue;
+    }
+    auto above = from_duckdb(operand);
+    auto below = from_duckdb(operand);
+    if (!above || !below) { return nullptr; }
+    finite.push_back(std::make_unique<node>(comparison{
+      sirius::comparison_type::gt, std::move(above), date_constant(duckdb::date_t::ninfinity())}));
+    finite.push_back(std::make_unique<node>(comparison{
+      sirius::comparison_type::lt, std::move(below), date_constant(duckdb::date_t::infinity())}));
+  }
+  auto end   = from_duckdb(*children[2]);
+  auto start = from_duckdb(*children[1]);
+  if (!end || !start) { return nullptr; }
+  std::vector<std::unique_ptr<node>> arguments;
+  arguments.push_back(std::move(end));
+  arguments.push_back(std::move(start));
+  auto const bigint = sirius::logical_type::make(sirius::type_id::BIGINT);
+  auto difference =
+    std::make_unique<node>(function_call{function_id::sub, std::move(arguments), bigint});
+  if (finite.empty()) { return difference; }
+  std::vector<case_expr::when_then> cases;
+  cases.push_back(case_expr::when_then{
+    std::make_unique<node>(conjunction{conjunction::kind::op_and, std::move(finite)}),
+    std::move(difference)});
+  return std::make_unique<node>(case_expr{
+    std::move(cases),
+    translate_constant(duckdb::BoundConstantExpression(duckdb::Value(duckdb::LogicalType::BIGINT))),
+    bigint});
+}
+
 std::unique_ptr<node> translate_function(duckdb::BoundFunctionExpression const& expr)
 {
   // Optional scan predicates are hints; the required predicate remains in the plan.
@@ -409,6 +465,7 @@ std::unique_ptr<node> translate_function(duckdb::BoundFunctionExpression const& 
     if (!operand_type.IsNumeric() || expr.GetReturnType() != operand_type) { return nullptr; }
     return from_duckdb(*children[0]);
   }
+  if (name == "date_diff" || name == "datediff") { return translate_date_diff(expr); }
   auto const func_id_opt = sirius::from_duckdb_function_name(name, children.size());
   if (!func_id_opt.has_value()) { return nullptr; }
   if (*func_id_opt == function_id::list_transform) { return translate_list_transform(expr); }
