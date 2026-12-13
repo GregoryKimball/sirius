@@ -87,9 +87,7 @@ TEST_CASE_METHOD(DateArithmeticFixture,
   compare_gpu_vs_cpu(
     "SELECT sum(date_diff('day',DATE '1992-01-01',a)),sum(date_diff('day',a,b)),count(*) "
     "FROM dates");
-  auto const month = run_on_path("SELECT date_diff('month',a,b) FROM dates",
-                                 sirius::test::execution_path::gpu);
-  REQUIRE(month->HasError());
+  expect_plan_fallback_matches_cpu("SELECT id,date_diff('month',a,b) FROM dates");
 }
 
 TEST_CASE_METHOD(DateArithmeticFixture,
