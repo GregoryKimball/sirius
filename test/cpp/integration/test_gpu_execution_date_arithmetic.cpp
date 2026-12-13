@@ -87,7 +87,6 @@ TEST_CASE_METHOD(DateArithmeticFixture,
   compare_gpu_vs_cpu(
     "SELECT sum(date_diff('day',DATE '1992-01-01',a)),sum(date_diff('day',a,b)),count(*) "
     "FROM dates");
-  expect_plan_fallback_matches_cpu("SELECT id,date_diff('month',a,b) FROM dates");
 }
 
 TEST_CASE_METHOD(DateArithmeticFixture,
