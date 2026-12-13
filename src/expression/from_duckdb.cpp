@@ -432,7 +432,8 @@ std::unique_ptr<node> translate_date_diff(duckdb::BoundFunctionExpression const&
   arguments.push_back(std::move(end));
   arguments.push_back(std::move(start));
   auto const bigint = sirius::logical_type::make(sirius::type_id::BIGINT);
-  auto difference = std::make_unique<node>(function_call{function_id::sub, std::move(arguments), bigint});
+  auto difference =
+    std::make_unique<node>(function_call{function_id::sub, std::move(arguments), bigint});
   if (finite.empty()) { return difference; }
   std::vector<case_expr::when_then> cases;
   cases.push_back(case_expr::when_then{
